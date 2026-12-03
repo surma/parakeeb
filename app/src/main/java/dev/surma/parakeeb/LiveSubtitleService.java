@@ -38,7 +38,6 @@ public class LiveSubtitleService extends Service {
     static {
         try {
             System.loadLibrary("c++_shared");
-            System.loadLibrary("onnxruntime");
             System.loadLibrary("android_transcribe_app");
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "Failed to load native libraries", e);
@@ -322,5 +321,4 @@ public class LiveSubtitleService extends Service {
     private native void initNative(LiveSubtitleService service);
     private native void cleanupNative();
     private native void pushAudio(float[] data, int length);
-    private native void setUpdateInterval(float seconds);
 }

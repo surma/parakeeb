@@ -13,16 +13,9 @@ pub unsafe extern "system" fn Java_dev_surma_parakeeb_MainActivity_initNative(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );
 
-    // Initialize ORT if not already
-    let _ = ort::init().commit();
-
     let vm = env.get_java_vm().expect("Failed to get JavaVM");
-    let vm_arc = Arc::new(vm);
     let activity_ref = env
         .new_global_ref(&activity)
         .expect("Failed to ref activity");
-
-    std::thread::spawn(move || {
-        let _ = engine::ensure_loaded_from_thread(&vm_arc, &activity_ref);
-    });
+    engine::preload(Arc::new(vm), activity_ref);
 }

@@ -17,9 +17,8 @@ public class MainActivity extends Activity {
     static {
         try {
             System.loadLibrary("c++_shared");
-            System.loadLibrary("onnxruntime");
         } catch (UnsatisfiedLinkError e) {
-            Log.w(TAG, "Failed to load dependencies (c++_shared or onnxruntime)", e);
+            Log.w(TAG, "Failed to load c++_shared", e);
         }
         System.loadLibrary("android_transcribe_app");
     }
@@ -31,6 +30,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        LegacyRewriteSettingsCleaner.clear(this);
         setContentView(R.layout.activity_main);
 
         statusText = findViewById(R.id.text_status);
