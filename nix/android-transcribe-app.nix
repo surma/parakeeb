@@ -1,8 +1,6 @@
 {
   lib,
   stdenv,
-  stdenvNoCC,
-  runCommand,
   fetchurl,
   gradle,
   jdk21_headless,
@@ -11,7 +9,7 @@
   jq,
   sdkmanager,
   androidenv,
-  unzip,
+  cmake,
   cargoNdk,
   curl,
   naerskLib,
@@ -40,54 +38,11 @@ let
   # jars; the latter are host-specific and not runnable inside the Nix sandbox.
   aapt2Binary = "${androidHome}/build-tools/35.0.0/aapt2";
 
-  onnxruntimeAar = fetchurl {
-    url = "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar";
-    hash = "sha256-BKRhepx5fPSSJVleRbVUYIHLNMhqyBdYEUFXfTt9v+I=";
+  modelFileName = "parakeet-unified-en-0.6b-Q4_K_M.gguf";
+  modelFile = fetchurl {
+    url = "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/main/${modelFileName}";
+    hash = "sha256-qL894rOTvRTq1ahYw3SNXjsHog/eq907SY+6T0Y/qSk=";
   };
-
-  ortExtracted = stdenvNoCC.mkDerivation {
-    pname = "onnxruntime-android-extracted";
-    version = "1.22.0";
-    src = onnxruntimeAar;
-    nativeBuildInputs = [ unzip ];
-    dontUnpack = true;
-    installPhase = ''
-      runHook preInstall
-      mkdir -p "$out"
-      unzip -q "$src" -d "$out"
-      runHook postInstall
-    '';
-  };
-
-  modelAssets =
-    let
-      modelBase = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main";
-      fetchModel = file: hash: fetchurl {
-        url = "${modelBase}/${file}?download=true";
-        inherit hash;
-      };
-
-      configJson = fetchModel "config.json" "sha256-ZmkDx2uXmMrywhCv1PbNYLCKjb+YAOyNejvA0hSKxGY=";
-      vocabTxt = fetchModel "vocab.txt" "sha256-1YVEZ56kvGrFY9H1Ret9R0vWz6Rn8KbiwdwcfTfjw10=";
-      encoder = fetchModel "encoder-model.int8.onnx" "sha256-YTnS+n4bCGCXsnfHFJcl7bq4nMfHrmSyPHQb5AVa/wk=";
-      decoder = fetchModel "decoder_joint-model.int8.onnx" "sha256-7qdIPuPRowN12u3I7YPjlgyRsJiBISeg2Z0ciXdmenA=";
-      nemo = fetchModel "nemo128.onnx" "sha256-qf3hSG6/zAjzKNda1GEMZ4Nf6ljHO6V+Mgmm9s8Bnp8=";
-      modelDir = "parakeet-tdt-0.6b-v3-int8";
-    in
-    runCommand "android-transcribe-model-assets" { } ''
-      set -euo pipefail
-
-      appDir="$out/app/${modelDir}"
-      packDir="$out/model_pack/${modelDir}"
-
-      mkdir -p "$appDir" "$packDir"
-      ln -s ${configJson} "$appDir/config.json"
-      ln -s ${vocabTxt} "$appDir/vocab.txt"
-
-      ln -s ${encoder} "$packDir/encoder-model.int8.onnx"
-      ln -s ${decoder} "$packDir/decoder_joint-model.int8.onnx"
-      ln -s ${nemo} "$packDir/nemo128.onnx"
-    '';
 
   rustLib = naerskLib.buildPackage {
     pname = "android-transcribe-rust-lib";
@@ -99,10 +54,10 @@ let
     doCheck = false;
 
     CARGO_BUILD_TARGET = "aarch64-linux-android";
-    ORT_STRATEGY = "system";
-    ORT_PREFER_DYNAMIC_LINK = "1";
-    ORT_LIB_LOCATION = "${ortExtracted}/jni/arm64-v8a";
-    ORT_INCLUDE_DIR = "${ortExtracted}/headers";
+
+    # transcribe-cpp-sys builds ggml with CMake, using the NDK compilers set
+    # in preBuild. .cargo/config.toml adds the CPU flags.
+    nativeBuildInputs = [ cmake ];
 
     cargoBuildOptions = opts:
       opts
@@ -128,6 +83,10 @@ let
       export CXX_aarch64_linux_android="$clangxx"
       export AR_aarch64_linux_android="$ar"
       export RANLIB_aarch64_linux_android="$ranlib"
+
+      # CMake's Android platform support locates the NDK through these.
+      export ANDROID_NDK_ROOT="${androidNdk}"
+      export ANDROID_NDK="${androidNdk}"
     '';
 
     postInstall = ''
@@ -188,20 +147,12 @@ let
             export KEY_ALIAS=release
             export KEY_PASS=android
 
-            modelDir="parakeet-tdt-0.6b-v3-int8"
-
             mkdir -p "app/src/main/jniLibs/arm64-v8a"
             ln -sf ${rustLib}/lib/arm64-v8a/libandroid_transcribe_app.so "app/src/main/jniLibs/arm64-v8a/libandroid_transcribe_app.so"
             ln -sf ${rustLib}/lib/arm64-v8a/libc++_shared.so "app/src/main/jniLibs/arm64-v8a/libc++_shared.so"
 
-            mkdir -p "app/src/main/assets/$modelDir"
-            ln -sf ${modelAssets}/app/$modelDir/config.json "app/src/main/assets/$modelDir/config.json"
-            ln -sf ${modelAssets}/app/$modelDir/vocab.txt "app/src/main/assets/$modelDir/vocab.txt"
-
-            mkdir -p "model_assets/src/main/assets/$modelDir"
-            ln -sf ${modelAssets}/model_pack/$modelDir/encoder-model.int8.onnx "model_assets/src/main/assets/$modelDir/encoder-model.int8.onnx"
-            ln -sf ${modelAssets}/model_pack/$modelDir/decoder_joint-model.int8.onnx "model_assets/src/main/assets/$modelDir/decoder_joint-model.int8.onnx"
-            ln -sf ${modelAssets}/model_pack/$modelDir/nemo128.onnx "model_assets/src/main/assets/$modelDir/nemo128.onnx"
+            mkdir -p "model_assets/src/main/assets"
+            ln -sf ${modelFile} "model_assets/src/main/assets/${modelFileName}"
           '';
 
           installPhase = ''
@@ -246,7 +197,7 @@ in
     ;
   inherit
     rustLib
-    modelAssets
+    modelFile
     ;
 
   inherit gradleDepsUpdateScript;
@@ -255,6 +206,7 @@ in
     packages = [
       rustToolchain
       cargoNdk
+      cmake
       jdk21_headless
       gradle
       curl

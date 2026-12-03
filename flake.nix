@@ -47,7 +47,7 @@
           default = app.apk;
           apk = app.apk;
           rustLib = app.rustLib;
-          modelAssets = app.modelAssets;
+          modelFile = app.modelFile;
           gradleDeps = app.gradleDeps;
           gradleDepsUpdateScript = app.gradleDepsUpdateScript;
         };

@@ -11,12 +11,13 @@ height="80">](https://play.google.com/store/apps/details?id=dev.notune.transcrib
 
 ## Features
 
-- **Offline Transcription:** Uses deep learning models (Parakeet TDT) to transcribe speech entirely on-device.
-- **Supported Languages:** Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian, Slovak, Slovenian, Spanish, Swedish, Russian, Ukrainian
+- **Offline Transcription:** Uses NVIDIA's Parakeet Unified model to transcribe speech entirely on-device.
+- **Streaming:** Text appears in the text field while you speak.
+- **Supported Languages:** English
 - **Voice Input Keyboard** Use your voice as a text field input method.
 - **Live Subtitles:** Real-time captions for any audio/video playing on your device.
 - **Privacy-First:** No audio data leaves your device.
-- **Rust Backend:** Efficient and safe native code using [transcribe-rs](https://github.com/cjpais/transcribe-rs).
+- **Rust Backend:** Native code using [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (ggml).
 
 ## Screenshots
 <p float="left">
@@ -34,6 +35,9 @@ height="80">](https://play.google.com/store/apps/details?id=dev.notune.transcrib
 | **Android NDK** | `sdkmanager "ndk;28.0.13004108"` |
 | **Rust** | [rustup.rs](https://rustup.rs) + `rustup target add aarch64-linux-android` |
 | **cargo-ndk** | `cargo install cargo-ndk` |
+| **CMake** | Builds the native transcribe.cpp library |
+
+`nix develop` provides all of these.
 
 ### Local Configuration
 
@@ -84,34 +88,11 @@ export STORE_PASS=yourpassword
 
 ### Model Assets
 
-The Parakeet TDT model files (~670 MB) are automatically downloaded from HuggingFace during the first build via a Gradle task. Checksums are verified with SHA-256. No manual download is needed.
+The Parakeet Unified EN 0.6B model (GGUF, Q4_K_M, 477 MB) is downloaded from HuggingFace during the first build via a Gradle task. Its checksum is verified with SHA-256. No manual download is needed.
 
-### ONNX Runtime Execution Providers
+### Streaming
 
-Parakeeb defaults to ONNX Runtime's XNNPACK execution provider with CPU fallback (`xnnpack,cpu`). On Android builds, the execution provider list can be overridden for testing without rebuilding:
-
-```bash
-adb shell setprop debug.parakeeb.ort_eps xnnpack,cpu
-adb shell setprop debug.parakeeb.ort_eps cpu
-adb shell setprop debug.parakeeb.ort_eps nnapi,cpu
-adb shell setprop debug.parakeeb.ort_eps nnapi-fp16,cpu
-adb shell setprop debug.parakeeb.ort_eps nnapi-nchw,cpu
-adb shell setprop debug.parakeeb.ort_eps nnapi-no-cpu,cpu
-adb shell setprop debug.parakeeb.ort_eps nnapi-fp16-no-cpu,cpu
-adb shell am force-stop dev.surma.parakeeb
-```
-
-For NNAPI experiments, the ONNX Runtime graph optimization level can also be changed without rebuilding:
-
-```bash
-adb shell setprop debug.parakeeb.ort_opt all
-adb shell setprop debug.parakeeb.ort_opt basic
-adb shell setprop debug.parakeeb.ort_opt extended
-adb shell setprop debug.parakeeb.ort_opt disable
-adb shell am force-stop dev.surma.parakeeb
-```
-
-The model is loaded once per app/IME process, so force-stop the app after changing these properties. NNAPI modes are experimental; `xnnpack,cpu` is the recommended setting for the current int8 Parakeet model. On Pixel 8a testing, `nnapi-fp16,cpu` triggers Darwinn/TPU compilation but has very high session creation latency and slower transcription than XNNPACK.
+The keyboard feeds audio into a buffered stream while you speak. The stream uses the model's most accurate window (5.6 s left context, 1.04 s chunk, 1.04 s lookahead), so text trails speech by about 2 seconds. ggml is built for Armv8.2-A with dot-product and fp16 instructions (see `.cargo/config.toml`).
 
 ## Project Structure
 
@@ -121,10 +102,9 @@ The model is loaded once per app/IME process, so force-stop the app after changi
 │       ├── AndroidManifest.xml
 │       ├── java/dev/notune/transcribe/   # Android Java code
 │       ├── res/                          # Resources (layouts, drawables, etc.)
-│       ├── assets/                       # Model files (downloaded at build time)
 │       └── jniLibs/                      # Native .so files (built by cargo-ndk)
 ├── src/                                  # Rust source code (cdylib)
-├── transcribe-rs/                        # Rust transcription library (submodule)
+├── model_assets/                         # Asset pack with the model (downloaded at build time)
 ├── Cargo.toml                            # Rust workspace
 ├── build.gradle.kts                      # Root Gradle config
 ├── app/build.gradle.kts                  # App module config (AGP 8.7.3)
@@ -135,10 +115,10 @@ The model is loaded once per app/IME process, so force-stop the app after changi
 
 ## Acknowledgments
 
-- **Speech Model:** [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA.
-    - ONNX quantization by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx).
-    - Licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- **Inference Backend:** [transcribe-rs](https://github.com/cjpais/transcribe-rs) by CJ Pais.
+- **Speech Model:** [Parakeet Unified EN 0.6B](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) by NVIDIA.
+    - GGUF conversion by [handy-computer](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf).
+    - Licensed under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
+- **Inference Backend:** [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
 
 ## License
 

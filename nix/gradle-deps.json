@@ -19,13 +19,6 @@
       "jar": "sha256-skMcu+ONCjHgAbfDT1L2mjI/yexXO2r+WJPaztWrMoU=",
       "pom": "sha256-HHunhKp5zc9OfMtUmGdZgEpo+oz4v/sy0FOP6gwd1Rc="
     },
-    "dl/android/maven2/androidx/security#security-crypto/1.1.0-alpha06": {
-      "module": "sha256-oU947cyvMMgroWlWwlAGm2e1Pm//Za8Jmp+ss2rPocg=",
-      "pom": "sha256-ZylAd3QC5ekUUL0jitbCjIm0cWD3wyEcODbvrvtRf/0="
-    },
-    "dl/android/maven2/androidx/security/security-crypto/1.1.0-alpha06/security-crypto-1.1.0-alpha06": {
-      "aar": "sha256-l2ERFws/E9Lw+UV9n59Xk0cUPLZcBUJlkG0zx2GKTCo="
-    },
     "dl/android/maven2/com/android#signflinger/8.7.3": {
       "jar": "sha256-wdyixoNjTuGilCmPnHF5V4r2qG4IC9xA+WGRW8XIFC8=",
       "pom": "sha256-/EbBXN+8shna1dluzsd0AikmzP+ZMmOEO+srUyup2h8="
@@ -271,20 +264,9 @@
     "com/google/code/gson#gson-parent/2.10.1": {
       "pom": "sha256-QkjgiCQmxhUYI4XWCGw+8yYudplXGJ4pMGKAuFSCuDM="
     },
-    "com/google/code/gson#gson-parent/2.11.0": {
-      "pom": "sha256-issfO3Km8CaRasBzW62aqwKT1Sftt7NlMn3vE6k2e3o="
-    },
     "com/google/code/gson#gson/2.10.1": {
       "jar": "sha256-QkHBSncnw0/uplB+yAExij1KkPBw5FJWgQefuU7kxZM=",
       "pom": "sha256-0rEVY09cCF20ucn/wmWOieIx/b++IkISGhzZXU2Ujdc="
-    },
-    "com/google/code/gson#gson/2.11.0": {
-      "jar": "sha256-V5KNblpu3rKr03cKj5W6RNzkXzsjt6ncKzCcWBVSp4s=",
-      "pom": "sha256-wOVHvqmYiI5uJcWIapDnYicryItSdTQ90sBd7Wyi42A="
-    },
-    "com/google/crypto/tink#tink-android/1.8.0": {
-      "jar": "sha256-Xv6PHLbnWBSuBnk9X/jZsB5viO+X7MBi0U68JwJ9v3g=",
-      "pom": "sha256-g+O1zdH+4E8/rXLEzlhKVNCmN7k9K7K9hdpK5npnPj4="
     },
     "com/google/crypto/tink#tink/1.7.0": {
       "jar": "sha256-iJcKRWoIukxmsBsj5YRsoQlcwU5Uy0g2Pl0uFaEwcwg=",
@@ -373,12 +355,6 @@
     "com/googlecode/juniversalchardet#juniversalchardet/1.0.3": {
       "jar": "sha256-dXv+kGGTuLZR553CbNZ9a1XQdwos37A4FZFQT3edSnY=",
       "pom": "sha256-eEY5mzXHzWQqmzoADD4tYtBOs3pFR7aTPMixi8wvCGs="
-    },
-    "com/microsoft/onnxruntime#onnxruntime-android/1.22.0": {
-      "pom": "sha256-TuZBbdAYUIvJXxLqjVKJbZIK+IRMwLhc3wHZeGydlOU="
-    },
-    "com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0": {
-      "aar": "sha256-BKRhepx5fPSSJVleRbVUYIHLNMhqyBdYEUFXfTt9v+I="
     },
     "com/squareup#javapoet/1.10.0": {
       "jar": "sha256-IO9LguQ/98ZSKBohMTzzuUEJJGet0/pzUJwm9pae/as=",

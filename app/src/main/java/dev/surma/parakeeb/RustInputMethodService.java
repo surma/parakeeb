@@ -38,7 +38,6 @@ public class RustInputMethodService extends InputMethodService {
     static {
         try {
             System.loadLibrary("c++_shared");
-            System.loadLibrary("onnxruntime");
             System.loadLibrary("android_transcribe_app");
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "Failed to load native libraries", e);
@@ -93,6 +92,8 @@ public class RustInputMethodService extends InputMethodService {
     private boolean awaitingTranscriptionResult = false;
     private boolean pendingSendAfterTranscription = false;
     private long pendingTombstoneId = -1;
+    /** Characters inserted so far by the dictation in progress. */
+    private int streamedTextLength = 0;
 
     @Override
     public void onCreate() {
@@ -766,6 +767,7 @@ public class RustInputMethodService extends InputMethodService {
             }
 
             if (status == null || status.startsWith("Canceled") || status.startsWith("Error")) {
+                streamedTextLength = 0;
                 awaitingTranscriptionResult = false;
                 pendingSendAfterTranscription = false;
                 // Mark tombstone as failed if transcription errored out.
@@ -824,7 +826,7 @@ public class RustInputMethodService extends InputMethodService {
             awaitingTranscriptionResult = false;
             isTranscribing = false;
 
-            commitTranscription(text);
+            finishTranscription(text);
             updateRecordButtonUI(false);
             if (pendingSendAfterTranscription) {
                 pendingSendAfterTranscription = false;
@@ -833,40 +835,64 @@ public class RustInputMethodService extends InputMethodService {
         });
     }
 
-    private void commitTranscription(String text) {
-        InputConnection ic = getCurrentInputConnection();
-        if (ic == null) return;
-
-        String committed = text + " ";
-
-        if (isPasteModeEnabled()) {
-            // Clipboard paste: put text on clipboard and simulate Ctrl+V.
-            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("transcription", committed));
-                long now = android.os.SystemClock.uptimeMillis();
-                int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
-                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
-                        KeyEvent.KEYCODE_V, 0, meta));
-                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP,
-                        KeyEvent.KEYCODE_V, 0, meta));
+    /**
+     * Called while the user speaks, with each new piece of final text.
+     * The pieces are inserted at the cursor as they arrive.
+     */
+    public void onTranscriptionDelta(String delta) {
+        mainHandler.post(() -> {
+            if (insertText(delta)) {
+                streamedTextLength += delta.length();
             }
-        } else {
-            ic.commitText(committed, 1);
-        }
+        });
+    }
 
-        if (!isPasteModeEnabled()
+    /**
+     * Ends a dictation whose text was already inserted piece by piece: adds
+     * the separating space and, if enabled, selects the dictated text.
+     */
+    private void finishTranscription(String text) {
+        int dictatedLength = streamedTextLength;
+        streamedTextLength = 0;
+        if (text == null || text.isEmpty()) return;
+        if (!insertText(" ")) return;
+        dictatedLength += 1;
+
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null && !isPasteModeEnabled()
                 && getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .getBoolean(PREF_SELECT_TRANSCRIPTION, false)) {
             ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
             if (et != null) {
                 int end = et.selectionStart;
-                int start = end - committed.length();
+                int start = end - dictatedLength;
                 if (start >= 0) {
                     ic.setSelection(start, end);
                 }
             }
         }
+    }
+
+    /** Inserts text at the cursor. Returns false if there is no input field. */
+    private boolean insertText(String text) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return false;
+
+        if (isPasteModeEnabled()) {
+            // Clipboard paste: put text on clipboard and simulate Ctrl+V.
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null) return false;
+            clipboard.setPrimaryClip(ClipData.newPlainText("transcription", text));
+            long now = android.os.SystemClock.uptimeMillis();
+            int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_V, 0, meta));
+            ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_V, 0, meta));
+        } else {
+            ic.commitText(text, 1);
+        }
+        return true;
     }
 
     private boolean isPasteModeEnabled() {

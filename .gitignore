@@ -30,7 +30,7 @@ release.keystore
 app/src/main/jniLibs/
 
 # Model files (downloaded at build time)
-*.onnx
+*.gguf
 
 # Build outputs
 *.apk

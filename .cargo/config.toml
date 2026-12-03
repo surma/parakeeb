@@ -1,7 +1,11 @@
-# This file is auto-generated for the cargo-ndk Gradle build.
+# Used by the cargo-ndk Gradle build and the Nix build.
 # cargo-ndk handles the linker and CC/CXX automatically.
-# Only custom rustflags and env vars that cargo-ndk doesn't set go here.
 
 [target.aarch64-linux-android]
 # 16KB page alignment (required for Android 15+ / Google Play)
 rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-lc++_shared"]
+
+[env]
+# ggml CPU baseline for arm64: dot-product and fp16 instructions (Armv8.2-A,
+# every common phone since about 2018). The flag is ignored on other targets.
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16"

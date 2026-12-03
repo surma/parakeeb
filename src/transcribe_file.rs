@@ -5,9 +5,8 @@ use jni::sys::jint;
 use jni::JNIEnv;
 use once_cell::sync::Lazy;
 
-use transcribe_rs::TranscriptionEngine;
-
 use crate::engine;
+use crate::streaming::CommittedText;
 
 struct TranscribeFileState {
     jvm: Arc<jni::JavaVM>,
@@ -60,13 +59,7 @@ pub unsafe extern "system" fn Java_dev_surma_parakeeb_TranscribeFileActivity_ini
     };
     *STATE.lock().unwrap() = Some(state);
 
-    // Load engine in background
-    let vm_clone = vm_arc.clone();
-    let target_ref_clone = target_ref.clone();
-
-    std::thread::spawn(move || {
-        let _ = engine::ensure_loaded_from_thread(&vm_clone, &target_ref_clone);
-    });
+    engine::preload(vm_arc, target_ref);
 }
 
 #[no_mangle]
@@ -128,31 +121,27 @@ pub unsafe extern "system" fn Java_dev_surma_parakeeb_TranscribeFileActivity_tra
         };
         let obj = target_ref.as_obj();
 
-        // Ensure engine is loaded (waits if another thread is loading)
-        if engine::get_engine().is_none() {
-            if let Err(_) = engine::ensure_loaded(&mut env, obj) {
-                return;
-            }
+        if engine::ensure_loaded(&mut env, obj, true).is_err() {
+            return;
         }
-
-        if let Some(eng_arc) = engine::get_engine() {
-            notify_status(&mut env, obj, "Transcribing...");
-
-            let res = {
-                let mut eng = eng_arc.lock().unwrap();
-                eng.transcribe_samples(buffer, None)
-            };
-
-            match res {
-                Ok(r) => {
-                    notify_text(&mut env, obj, &r.text);
-                }
-                Err(e) => {
-                    notify_status(&mut env, obj, &format!("Error: {}", e));
-                }
-            }
-        } else {
-            notify_status(&mut env, obj, "Error: model not loaded");
+        notify_status(&mut env, obj, "Transcribing...");
+        match transcribe(&buffer) {
+            Ok(text) => notify_text(&mut env, obj, &text),
+            Err(e) => notify_status(&mut env, obj, &format!("Error: {}", e)),
         }
     });
+}
+
+/// Transcribes a whole file through a stream. The stream encodes audio in
+/// fixed-size windows, so long files do not need one huge encoder pass.
+fn transcribe(pcm: &[f32]) -> Result<String, String> {
+    let mut session = engine::new_session()?;
+    let mut stream = engine::begin_stream(&mut session)?;
+    for chunk in pcm.chunks(16_000) {
+        stream.feed(chunk).map_err(|e| e.to_string())?;
+    }
+    stream.finalize().map_err(|e| e.to_string())?;
+    let mut text = CommittedText::default();
+    text.update(&stream.text().committed);
+    Ok(text.as_str().to_string())
 }
