@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        LegacyRewriteSettingsCleaner.clear(this);
         setContentView(R.layout.activity_main);
 
         statusText = findViewById(R.id.text_status);

@@ -31,53 +31,16 @@
     <string name="setting_pause_audio">Pause audio</string>
     <string name="setting_pause_audio_desc">Pause audio while recording</string>
 
-    <string name="section_llm">LLM Rewrite</string>
-    <string name="llm_base_url">Base URL</string>
-    <string name="llm_base_url_hint">https://api.openai.com</string>
-    <string name="llm_model">Model</string>
-    <string name="llm_model_hint">gpt-4.1-mini</string>
-    <string name="llm_api_key">API key</string>
-    <string name="llm_api_key_hint">sk-…</string>
-    <string name="llm_system_prompt">System prompt</string>
-    <string name="llm_system_prompt_desc">The full prompt sent to the LLM for rewriting</string>
-    <string name="llm_helper_text">Configure the LLM connection for AI rewrite.</string>
-    <string name="btn_llm_save">Save LLM Settings</string>
-    <string name="btn_llm_test">Test Connection</string>
-    <string name="btn_llm_testing">Testing…</string>
-    <string name="toast_llm_settings_saved">LLM settings saved</string>
-    <string name="toast_llm_settings_error">Could not save LLM settings</string>
-    <string name="toast_llm_test_success">LLM connection works</string>
-    <string name="toast_llm_test_failure">LLM connection failed</string>
-    <string name="toast_llm_test_canceled">LLM connection test canceled</string>
-
-    <string name="toast_rewrite_missing_target">Nothing to rewrite</string>
-    <string name="toast_rewrite_failed">Rewrite failed</string>
-    <string name="toast_rewrite_canceled">Rewrite canceled</string>
-    <string name="toast_rewrite_missing_text">Selected text is empty</string>
-
     <string name="ime_toggle_panel">Toggle panel</string>
     <string name="tab_history">History</string>
     <string name="tab_keyboard">Keyboard</string>
     <string name="tab_settings">Settings</string>
     <string name="history_empty">No transcriptions yet</string>
 
-    <string name="setting_auto_rewrite">Auto-rewrite</string>
-    <string name="setting_auto_rewrite_desc">Automatically rewrite transcriptions with AI before pasting</string>
-
     <string name="setting_paste_mode">Paste mode</string>
     <string name="setting_paste_mode_desc">Insert text via clipboard paste instead of typing. Better for terminals and code editors.</string>
 
-    <string name="toast_rewrite_no_network">No internet connection</string>
-    <string name="toast_rewrite_no_llm_config">LLM not configured</string>
-
-    <string name="field_editor_done">Done</string>
-    <string name="main_settings_hint">All settings are now in the keyboard. Expand the keyboard panel and tap the settings tab to configure voice input, AI rewrite, and LLM connection.</string>
-    <string name="setting_value_not_set">(not set)</string>
-    <string name="setting_value_hidden">••••••</string>
-    <string name="setting_value_default">(default)</string>
-    <string name="editor_reset">Reset to default</string>
-    <string name="editor_cancel">Cancel</string>
-    <string name="editor_save">Save</string>
+    <string name="main_settings_hint">Expand the keyboard panel and tap the settings tab to configure voice input.</string>
     <string name="cancel_recording">Cancel recording</string>
     <string name="history_transcribing">Transcribing…</string>
     <string name="history_transcription_failed">Transcription failed</string>

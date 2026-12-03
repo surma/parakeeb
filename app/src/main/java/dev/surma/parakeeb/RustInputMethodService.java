@@ -6,8 +6,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.inputmethodservice.InputMethodService;
-import android.net.ConnectivityManager;
-import android.net.NetworkCapabilities;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
@@ -21,7 +19,6 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
-import android.content.Intent;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -30,8 +27,6 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import okhttp3.Call;
 
 public class RustInputMethodService extends InputMethodService {
     private static final String TAG = "OfflineVoiceInput";
@@ -69,7 +64,6 @@ public class RustInputMethodService extends InputMethodService {
     private ImageView tabKeyboard;
     private ImageView tabSettings;
     private ScrollView panelSettings;
-    private View imeRootView;
     private boolean panelExpanded = false;
     private static final int TAB_KEYBOARD = 0;
     private static final int TAB_HISTORY  = 1;
@@ -77,7 +71,6 @@ public class RustInputMethodService extends InputMethodService {
     private static final String PREFS_NAME = "ime_ui_state";
     private static final String PREF_PANEL_EXPANDED = "panel_expanded";
     private static final String PREF_ACTIVE_TAB = "active_tab";
-    private static final String PREF_AUTO_REWRITE = "auto_rewrite";
     private static final String PREF_PASTE_MODE = "paste_mode";
     private static final String PREF_AUTO_RECORD = "auto_record";
     private static final String PREF_PAUSE_AUDIO = "pause_audio";
@@ -95,16 +88,8 @@ public class RustInputMethodService extends InputMethodService {
     private float lastSpaceTouchRawX = 0f;
     private boolean pauseAudioActive = false;
     private boolean isTranscribing = false;
-    private boolean isRewriting = false;
-    private LlmSettingsStore llmSettingsStore;
-    private OpenAiChatClient openAiChatClient;
-    private Call inFlightRewriteCall;
-    private RewriteTarget inFlightRewriteTarget;
-    private boolean rewriteCancelRequested = false;
-    private boolean volumeUpLongPressTriggered = false;
     private Runnable pendingVolumeDownStartRunnable;
     private Runnable pendingVolumeDownPostStopGuardRunnable;
-    private Runnable pendingVolumeUpRewriteRunnable;
     private boolean awaitingTranscriptionResult = false;
     private boolean pendingSendAfterTranscription = false;
     private long pendingTombstoneId = -1;
@@ -113,8 +98,7 @@ public class RustInputMethodService extends InputMethodService {
     public void onCreate() {
         super.onCreate();
         mainHandler = new Handler(Looper.getMainLooper());
-        llmSettingsStore = new LlmSettingsStore(this);
-        openAiChatClient = new OpenAiChatClient();
+        LegacyRewriteSettingsCleaner.clear(this);
         historyStore = new TranscriptHistoryStore(this);
         Log.d(TAG, "Service onCreate");
         try {
@@ -133,7 +117,6 @@ public class RustInputMethodService extends InputMethodService {
     @Override
     public void onFinishInput() {
         super.onFinishInput();
-        cancelRewrite(false);
         clearInputSessionState();
     }
 
@@ -142,7 +125,6 @@ public class RustInputMethodService extends InputMethodService {
         Log.d(TAG, "onCreateInputView");
         try {
             View view = getLayoutInflater().inflate(R.layout.ime_layout, null);
-            imeRootView = view;
             int basePaddingBottom = view.getPaddingBottom();
 
             view.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -182,9 +164,6 @@ public class RustInputMethodService extends InputMethodService {
 
             // Wire all toggle settings
             SharedPreferences uiPrefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            wireToggleSetting(view, R.id.setting_auto_rewrite_row,
-                    R.string.setting_auto_rewrite, R.string.setting_auto_rewrite_desc,
-                    PREF_AUTO_REWRITE, uiPrefs);
             wireToggleSetting(view, R.id.setting_paste_mode_row,
                     R.string.setting_paste_mode, R.string.setting_paste_mode_desc,
                     PREF_PASTE_MODE, uiPrefs);
@@ -197,22 +176,6 @@ public class RustInputMethodService extends InputMethodService {
             wireToggleSetting(view, R.id.setting_select_transcription_row,
                     R.string.setting_select_transcription, R.string.setting_select_transcription_desc,
                     PREF_SELECT_TRANSCRIPTION, uiPrefs);
-
-            // Wire LLM text settings
-            wireTextSetting(view, R.id.setting_llm_base_url_row,
-                    R.string.llm_base_url, "llm_base_url", false, false);
-            wireTextSetting(view, R.id.setting_llm_model_row,
-                    R.string.llm_model, "llm_model", false, false);
-            wireTextSetting(view, R.id.setting_llm_api_key_row,
-                    R.string.llm_api_key, "llm_api_key", true, false);
-            wireTextSetting(view, R.id.setting_llm_system_prompt_row,
-                    R.string.llm_system_prompt, "llm_system_prompt", false, true);
-
-            // Wire LLM Test button
-            View llmTestBtn = view.findViewById(R.id.btn_llm_test);
-            if (llmTestBtn != null) {
-                llmTestBtn.setOnClickListener(v2 -> startLlmTestConnection());
-            }
 
             togglePanelButton.setOnClickListener(v -> togglePanel());
 
@@ -328,7 +291,6 @@ public class RustInputMethodService extends InputMethodService {
     public void onWindowShown() {
         super.onWindowShown();
         restorePanelState();
-        refreshTextSettingDisplays();
         if (!isRecording && getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(PREF_AUTO_RECORD, false)) {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
@@ -348,7 +310,6 @@ public class RustInputMethodService extends InputMethodService {
     public void onWindowHidden() {
         super.onWindowHidden();
         finishSpaceTouch(false);
-        cancelRewrite(false);
         collapsePanel();
         clearInputSessionState();
         if (isRecording) {
@@ -363,7 +324,6 @@ public class RustInputMethodService extends InputMethodService {
             audioPauser.abandon(this);
             pauseAudioActive = false;
         }
-        volumeUpLongPressTriggered = false;
     }
 
     @Override
@@ -373,28 +333,10 @@ public class RustInputMethodService extends InputMethodService {
         if (ImeVolumeKeyHandler.shouldTrackVolumeDownOnKeyDown(imeShown, keyCode, repeatCount)) {
             return true;
         }
-        if (ImeVolumeKeyHandler.shouldTrackVolumeUpOnKeyDown(imeShown, keyCode, repeatCount)) {
-            volumeUpLongPressTriggered = false;
-            if (event != null) {
-                event.startTracking();
-            }
-            return true;
-        }
         if (ImeVolumeKeyHandler.shouldConsumeKeyDown(imeShown, keyCode)) {
             return true;
         }
         return super.onKeyDown(keyCode, event);
-    }
-
-    @Override
-    public boolean onKeyLongPress(int keyCode, KeyEvent event) {
-        if (ImeVolumeKeyHandler.shouldTriggerSelectAllOnLongPress(isInputViewShown(), keyCode)) {
-            volumeUpLongPressTriggered = true;
-            cancelPendingVolumeUpRewrite();
-            selectAllTextInCurrentField();
-            return true;
-        }
-        return super.onKeyLongPress(keyCode, event);
     }
 
     @Override
@@ -403,14 +345,6 @@ public class RustInputMethodService extends InputMethodService {
         if (ImeVolumeKeyHandler.shouldResolveVolumeDownOnKeyUp(imeShown, keyCode)) {
             handleVolumeDownKeyUp();
             return true;
-        }
-        if (ImeVolumeKeyHandler.shouldResolveVolumeUpOnKeyUp(imeShown, keyCode, volumeUpLongPressTriggered)) {
-            volumeUpLongPressTriggered = false;
-            handleVolumeUpKeyUp();
-            return true;
-        }
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            volumeUpLongPressTriggered = false;
         }
         if (ImeVolumeKeyHandler.shouldConsumeKeyUp(imeShown, keyCode)) {
             return true;
@@ -472,20 +406,6 @@ public class RustInputMethodService extends InputMethodService {
             default:
                 return;
         }
-    }
-
-    private void handleVolumeUpKeyUp() {
-        if (consumePendingVolumeUpRewrite()) {
-            collapseSelectionToEnd();
-            return;
-        }
-
-        if (hasActiveSelection()) {
-            scheduleVolumeUpRewrite();
-            return;
-        }
-
-        startOrCancelRewrite();
     }
 
     private void startActiveRecording() {
@@ -569,44 +489,6 @@ public class RustInputMethodService extends InputMethodService {
         pendingVolumeDownPostStopGuardRunnable = null;
     }
 
-    private void scheduleVolumeUpRewrite() {
-        cancelPendingVolumeUpRewrite();
-        pendingVolumeUpRewriteRunnable = () -> {
-            pendingVolumeUpRewriteRunnable = null;
-            startOrCancelRewrite();
-        };
-        mainHandler.postDelayed(pendingVolumeUpRewriteRunnable, DOUBLE_TAP_TIMEOUT);
-    }
-
-    private boolean consumePendingVolumeUpRewrite() {
-        if (pendingVolumeUpRewriteRunnable == null) {
-            return false;
-        }
-
-        mainHandler.removeCallbacks(pendingVolumeUpRewriteRunnable);
-        pendingVolumeUpRewriteRunnable = null;
-        return true;
-    }
-
-    private void cancelPendingVolumeUpRewrite() {
-        if (pendingVolumeUpRewriteRunnable == null) {
-            return;
-        }
-
-        mainHandler.removeCallbacks(pendingVolumeUpRewriteRunnable);
-        pendingVolumeUpRewriteRunnable = null;
-    }
-
-    private boolean hasActiveSelection() {
-        InputConnection ic = getCurrentInputConnection();
-        if (ic == null) {
-            return false;
-        }
-
-        CharSequence selectedText = ic.getSelectedText(0);
-        return selectedText != null && selectedText.length() > 0;
-    }
-
     private void requestSendAfterTranscriptionOrImmediately() {
         if (awaitingTranscriptionResult) {
             pendingSendAfterTranscription = true;
@@ -614,26 +496,6 @@ public class RustInputMethodService extends InputMethodService {
         }
 
         performImeEnterAction();
-    }
-
-    private void collapseSelectionToEnd() {
-        InputConnection ic = getCurrentInputConnection();
-        if (ic == null) {
-            return;
-        }
-
-        ExtractedText extractedText = ic.getExtractedText(new ExtractedTextRequest(), 0);
-        SelectionEditor.collapseSelectionToEnd(ic, extractedText);
-    }
-
-    private void selectAllTextInCurrentField() {
-        InputConnection ic = getCurrentInputConnection();
-        if (ic == null) {
-            return;
-        }
-
-        ExtractedText extractedText = ic.getExtractedText(new ExtractedTextRequest(), 0);
-        SelectionEditor.selectAll(ic, extractedText);
     }
 
     private void doCancelRecording() {
@@ -660,7 +522,7 @@ public class RustInputMethodService extends InputMethodService {
             return;
         }
 
-        boolean showSpinner = isTranscribing || isRewriting;
+        boolean showSpinner = isTranscribing;
 
         if (recordIcon != null) {
             if (recording) {
@@ -804,109 +666,6 @@ public class RustInputMethodService extends InputMethodService {
         }
     }
 
-    private void wireTextSetting(View root, int rowId, int titleRes,
-                                  String fieldKey, boolean masked, boolean isSystemPrompt) {
-        View row = root.findViewById(rowId);
-        if (row == null) return;
-        TextView title = row.findViewById(R.id.setting_title);
-        TextView value = row.findViewById(R.id.setting_value);
-        if (title != null) title.setText(titleRes);
-        updateTextSettingDisplay(value, fieldKey, masked);
-        row.setOnClickListener(v -> launchFieldEditor(titleRes, fieldKey, isSystemPrompt));
-    }
-
-    private void updateTextSettingDisplay(TextView valueView, String fieldKey, boolean masked) {
-        if (valueView == null) return;
-        String current = readLlmField(fieldKey);
-        if (current == null || current.isEmpty()) {
-            if ("llm_system_prompt".equals(fieldKey)) {
-                valueView.setText(R.string.setting_value_default);
-            } else {
-                valueView.setText(R.string.setting_value_not_set);
-            }
-        } else if (masked) {
-            valueView.setText(R.string.setting_value_hidden);
-        } else {
-            valueView.setText(current);
-        }
-    }
-
-    private String readLlmField(String fieldKey) {
-        LlmSettings s = llmSettingsStore.read();
-        switch (fieldKey) {
-            case "llm_base_url": return s.baseUrl;
-            case "llm_model": return s.model;
-            case "llm_api_key": return s.apiKey;
-            case "llm_system_prompt": return s.systemPrompt;
-            default: return "";
-        }
-    }
-
-    private void launchFieldEditor(int titleRes, String fieldKey, boolean isSystemPrompt) {
-        Intent intent = new Intent(this, FieldEditorActivity.class);
-        intent.putExtra(FieldEditorActivity.EXTRA_FIELD_KEY, fieldKey);
-        intent.putExtra(FieldEditorActivity.EXTRA_TITLE, getString(titleRes));
-        intent.putExtra(FieldEditorActivity.EXTRA_IS_SYSTEM_PROMPT, isSystemPrompt);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(intent);
-    }
-
-    private void refreshTextSettingDisplays() {
-        if (imeRootView == null) return;
-        refreshOneTextSetting(imeRootView, R.id.setting_llm_base_url_row, "llm_base_url", false);
-        refreshOneTextSetting(imeRootView, R.id.setting_llm_model_row, "llm_model", false);
-        refreshOneTextSetting(imeRootView, R.id.setting_llm_api_key_row, "llm_api_key", true);
-        refreshOneTextSetting(imeRootView, R.id.setting_llm_system_prompt_row, "llm_system_prompt", false);
-    }
-
-    private void refreshOneTextSetting(View root, int rowId, String fieldKey, boolean masked) {
-        View row = root.findViewById(rowId);
-        if (row == null) return;
-        TextView value = row.findViewById(R.id.setting_value);
-        updateTextSettingDisplay(value, fieldKey, masked);
-    }
-
-
-
-    private void startLlmTestConnection() {
-        LlmSettings settings;
-        try {
-            settings = llmSettingsStore.read();
-        } catch (RuntimeException e) {
-            Toast.makeText(this, R.string.toast_llm_settings_error, Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        if (!settings.hasRequiredFields()) {
-            Toast.makeText(this, R.string.toast_rewrite_no_llm_config, Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        Toast.makeText(this, R.string.btn_llm_testing, Toast.LENGTH_SHORT).show();
-        openAiChatClient.testConnectionAsync(settings, new OpenAiChatClient.Callback() {
-            @Override
-            public void onSuccess(String text) {
-                mainHandler.post(() ->
-                    Toast.makeText(RustInputMethodService.this, R.string.toast_llm_test_success, Toast.LENGTH_SHORT).show());
-            }
-
-            @Override
-            public void onFailure(String message, Throwable error) {
-                mainHandler.post(() -> {
-                    String msg = getString(R.string.toast_llm_test_failure);
-                    if (message != null && !message.isEmpty()) msg = msg + ": " + message;
-                    Toast.makeText(RustInputMethodService.this, msg, Toast.LENGTH_LONG).show();
-                });
-            }
-
-            @Override
-            public void onCanceled() {
-                mainHandler.post(() ->
-                    Toast.makeText(RustInputMethodService.this, R.string.toast_llm_test_canceled, Toast.LENGTH_SHORT).show());
-            }
-        });
-    }
-
     private void finishSpaceTouch(boolean shouldCommitSpace) {
         if (spaceCursorLongPressRunnable != null) {
             mainHandler.removeCallbacks(spaceCursorLongPressRunnable);
@@ -966,168 +725,17 @@ public class RustInputMethodService extends InputMethodService {
         }
     }
 
-    private void startOrCancelRewrite() {
-        if (inFlightRewriteCall != null) {
-            cancelRewrite(true);
-            return;
-        }
-
-        InputConnection ic = getCurrentInputConnection();
-        if (ic == null) {
-            showRewriteFailure(getString(R.string.toast_rewrite_missing_target));
-            return;
-        }
-
-        RewriteTarget target = resolveRewriteTarget(ic);
-        if (target == null) {
-            Toast.makeText(this, R.string.toast_rewrite_missing_target, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (target.parts.coreText.isEmpty()) {
-            Toast.makeText(this, R.string.toast_rewrite_missing_text, Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        LlmSettings settings = checkRewritePreconditions();
-        if (settings == null) return;
-
-        rewriteCancelRequested = false;
-        isRewriting = true;
-        inFlightRewriteTarget = target;
-        updateUiState();
-        Call call = openAiChatClient.rewriteAsync(settings, target.parts.coreText, new OpenAiChatClient.Callback() {
-            @Override
-            public void onSuccess(String text) {
-                mainHandler.post(() -> handleRewriteSuccess(text));
-            }
-
-            @Override
-            public void onFailure(String message, Throwable error) {
-                mainHandler.post(() -> handleRewriteFailure(message));
-            }
-
-            @Override
-            public void onCanceled() {
-                mainHandler.post(() -> handleRewriteCanceled());
-            }
-        });
-        inFlightRewriteCall = call;
-    }
-
-    private RewriteTarget resolveRewriteTarget(InputConnection ic) {
-        RewriteTarget selectionTarget = RewriteTargetResolver.fromSelectedText(ic.getSelectedText(0));
-        if (selectionTarget != null) {
-            return selectionTarget;
-        }
-
-        ExtractedText extractedText = ic.getExtractedText(new ExtractedTextRequest(), 0);
-        return RewriteTargetResolver.fromExtractedText(extractedText);
-    }
-
-    private void cancelRewrite(boolean userInitiated) {
-        if (inFlightRewriteCall == null) {
-            return;
-        }
-        rewriteCancelRequested = userInitiated;
-        inFlightRewriteCall.cancel();
-    }
-
-    private void handleRewriteSuccess(String rewrittenCore) {
-        RewriteTarget target = inFlightRewriteTarget;
-        inFlightRewriteCall = null;
-        inFlightRewriteTarget = null;
-        rewriteCancelRequested = false;
-        isRewriting = false;
-        updateUiState();
-
-        if (target == null) {
-            showRewriteFailure(getString(R.string.toast_rewrite_failed));
-            return;
-        }
-
-        if (!replaceTargetText(target, rewrittenCore)) {
-            showRewriteFailure(getString(R.string.toast_rewrite_failed));
-        }
-    }
-
-    private void handleRewriteFailure(String message) {
-        inFlightRewriteCall = null;
-        inFlightRewriteTarget = null;
-        rewriteCancelRequested = false;
-        isRewriting = false;
-        updateUiState();
-        showRewriteFailure(message);
-    }
-
-    private void handleRewriteCanceled() {
-        inFlightRewriteCall = null;
-        inFlightRewriteTarget = null;
-        boolean shouldToast = rewriteCancelRequested;
-        rewriteCancelRequested = false;
-        isRewriting = false;
-        updateUiState();
-        if (shouldToast) {
-            Toast.makeText(this, R.string.toast_rewrite_canceled, Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private boolean replaceTargetText(RewriteTarget target, String rewrittenCore) {
-        InputConnection ic = getCurrentInputConnection();
-        if (ic == null) {
-            return false;
-        }
-
-        String replacement = target.parts.reassemble(rewrittenCore);
-        CharSequence selectedText = ic.getSelectedText(0);
-        if (target.kind == RewriteTarget.Kind.CURRENT_SELECTION
-                && selectedText != null
-                && target.rawText.contentEquals(selectedText)) {
-            ic.commitText(replacement, 1);
-            return true;
-        }
-
-        ExtractedText extractedText = ic.getExtractedText(new ExtractedTextRequest(), 0);
-        int[] range = target.kind == RewriteTarget.Kind.CURRENT_FIELD
-                ? RewriteTargetResolver.fullFieldRange(extractedText)
-                : RewriteTargetResolver.findReplacementRange(extractedText, target.rawText);
-        if (range == null) {
-            return false;
-        }
-
-        ic.beginBatchEdit();
-        try {
-            ic.setSelection(range[0], range[1]);
-            ic.commitText(replacement, 1);
-        } finally {
-            ic.endBatchEdit();
-        }
-        return true;
-    }
-
-    private void showRewriteFailure(String message) {
-        String text = getString(R.string.toast_rewrite_failed);
-        if (message != null && !message.isEmpty() && !message.equals(text)) {
-            text = text + ": " + message;
-        }
-        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
-    }
-
     private void clearInputSessionState() {
         cancelPendingVolumeDownStart();
         cancelVolumeDownPostStopGuard();
-        cancelPendingVolumeUpRewrite();
-        inFlightRewriteTarget = null;
         awaitingTranscriptionResult = false;
         pendingSendAfterTranscription = false;
         isTranscribing = false;
-        isRewriting = false;
-        volumeUpLongPressTriggered = false;
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
-        cancelRewrite(false);
         clearInputSessionState();
         cleanupNative();
         if (historyStore != null) {
@@ -1184,7 +792,7 @@ public class RustInputMethodService extends InputMethodService {
         boolean isWaiting = lastStatus.contains("Waiting");
 
         if (recordButton != null) {
-            boolean disable = isWaiting || isRewriting;
+            boolean disable = isWaiting;
             recordButton.setEnabled(!disable);
             recordButton.setAlpha(disable ? 0.5f : 1.0f);
         }
@@ -1216,75 +824,11 @@ public class RustInputMethodService extends InputMethodService {
             awaitingTranscriptionResult = false;
             isTranscribing = false;
 
-            if (isAutoRewriteEnabled()) {
-                LlmSettings settings = checkRewritePreconditions();
-                if (settings == null) {
-                    // Can't rewrite — fall back to committing raw text.
-                    commitTranscription(text);
-                    updateRecordButtonUI(false);
-                    if (pendingSendAfterTranscription) {
-                        pendingSendAfterTranscription = false;
-                        performImeEnterAction();
-                    }
-                    return;
-                }
-
-                // Show rewrite spinner.
-                isRewriting = true;
-                updateRecordButtonUI(false);
-
-                Call call = openAiChatClient.rewriteAsync(settings, text, new OpenAiChatClient.Callback() {
-                    @Override
-                    public void onSuccess(String rewritten) {
-                        mainHandler.post(() -> {
-                            isRewriting = false;
-                            updateUiState();
-                            commitTranscription(rewritten);
-                            if (pendingSendAfterTranscription) {
-                                pendingSendAfterTranscription = false;
-                                performImeEnterAction();
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onFailure(String message, Throwable error) {
-                        mainHandler.post(() -> {
-                            isRewriting = false;
-                            updateUiState();
-                            showRewriteFailure(message);
-                            // Fall back to committing raw text.
-                            commitTranscription(text);
-                            if (pendingSendAfterTranscription) {
-                                pendingSendAfterTranscription = false;
-                                performImeEnterAction();
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onCanceled() {
-                        mainHandler.post(() -> {
-                            isRewriting = false;
-                            updateUiState();
-                            // Fall back to committing raw text.
-                            commitTranscription(text);
-                            if (pendingSendAfterTranscription) {
-                                pendingSendAfterTranscription = false;
-                                performImeEnterAction();
-                            }
-                        });
-                    }
-                });
-                // Store the call so it can be canceled if the keyboard hides.
-                inFlightRewriteCall = call;
-            } else {
-                commitTranscription(text);
-                updateRecordButtonUI(false);
-                if (pendingSendAfterTranscription) {
-                    pendingSendAfterTranscription = false;
-                    performImeEnterAction();
-                }
+            commitTranscription(text);
+            updateRecordButtonUI(false);
+            if (pendingSendAfterTranscription) {
+                pendingSendAfterTranscription = false;
+                performImeEnterAction();
             }
         });
     }
@@ -1338,11 +882,6 @@ public class RustInputMethodService extends InputMethodService {
                 .getBoolean(PREF_PAUSE_AUDIO, false);
     }
 
-    private boolean isAutoRewriteEnabled() {
-        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(PREF_AUTO_REWRITE, false);
-    }
-
     private void persistUiState() {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -1351,44 +890,4 @@ public class RustInputMethodService extends InputMethodService {
                 .apply();
     }
 
-    /**
-     * Check that we have a usable network connection.
-     * Returns true if connected, false otherwise.
-     */
-    private boolean hasNetworkConnection() {
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        if (cm == null) return false;
-        android.net.Network network = cm.getActiveNetwork();
-        if (network == null) return false;
-        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-    }
-
-    /**
-     * Pre-flight check for rewrite: verifies network and LLM config.
-     * Shows a toast and returns null if either is missing; returns valid
-     * LlmSettings otherwise.
-     */
-    private LlmSettings checkRewritePreconditions() {
-        if (!hasNetworkConnection()) {
-            Toast.makeText(this, R.string.toast_rewrite_no_network, Toast.LENGTH_SHORT).show();
-            return null;
-        }
-
-        LlmSettings settings;
-        try {
-            settings = llmSettingsStore.read();
-        } catch (RuntimeException e) {
-            Log.e(TAG, "Failed to read LLM settings", e);
-            showRewriteFailure(getString(R.string.toast_rewrite_failed));
-            return null;
-        }
-
-        if (!settings.hasRequiredFields()) {
-            Toast.makeText(this, R.string.toast_rewrite_no_llm_config, Toast.LENGTH_SHORT).show();
-            return null;
-        }
-
-        return settings;
-    }
 }
